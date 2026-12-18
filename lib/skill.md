@@ -64,11 +64,16 @@ blocker and stop.
 
 ## Read, act, and verify
 
-- **Find a control:** `snapshot {tabId,aria:true,limit:40}`; choose by role and
-  accessible name, then take its inline `[ref=eN]`. Use only refs from the latest
-  snapshot of that page. A new snapshot, navigation, or reconnect invalidates
-  earlier refs. `truncated:true` means the snapshot is incomplete, so do not
-  conclude a control is absent from it. Use a selector if a control has no ref.
+- **Find a control:** on a large page or with many sidebars, narrow
+  `snapshot {tabId,aria:true,selector:"main",interactive:true}`. When the button
+  or link text or role is known, use `find {tabId,text,role?,selector?}` to get
+  candidates and refs, verify the match, then `click` or `type`. For a full
+  outline use `snapshot {tabId,aria:true,limit:40}`; choose by role and
+  accessible name, then take its inline `[ref=eN]`. Refs come from the latest
+  `snapshot` or `find` and belong to one tab; a new snapshot (including a scoped
+  one), navigation, or reconnect clears them. `truncated:true` means the result
+  is incomplete, so do not conclude a control is absent from it. Use a selector
+  if a control has no ref.
 - **Click or fill:** `click {tabId,ref}` or use `selector`. For text, use
   `type {tabId,ref,text}` without submitting. `typed` is not proof of insertion:
   read the actual field value with `eval {tabId,expression}` (its `value` is a
@@ -97,6 +102,7 @@ blocker and stop.
 
 Read only the reference section the task needs:
 
+- For `snapshot` scope/`interactive` or `find` fields: [Find controls](references/commands.md#find-controls).
 - For `goto`, history, dropdowns, scrolling, keyboard input or viewport changes: [Extra page actions](references/commands.md#extra-page-actions).
 - For hidden vs removed elements, CSS or click-assisted checks: [Advanced waits and checks](references/commands.md#advanced-waits-and-checks).
 - For network filters/bodies, full-page screenshots or dialogs: [Capture and diagnostics](references/commands.md#capture-and-diagnostics).

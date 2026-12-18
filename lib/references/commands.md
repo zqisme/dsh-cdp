@@ -1,5 +1,24 @@
 # CDP command reference
 
+## Find controls
+
+- `snapshot` accepts `selector` or `ref` (one container, not both) to scope the
+  outline, and `interactive:true` with `aria:true` to keep only actionable
+  roles. A scoped snapshot's `nodes` counts elements in the container; a missing
+  container is an error. `interactive:true` without `aria:true` is an error.
+- `find {tabId,text?,role?,selector?,ref?,exact?,visibleOnly?,boxes?,limit?}` is
+  read-only and returns `matches[]` with `ref`, `role`, `name`, `tag`, `visible`,
+  `disabled`, and optional `matchedText` and `box`. `text` is a
+  whitespace-normalised, case-insensitive substring match by default;
+  `exact:true` requires whole-string equality (also normalised and
+  case-insensitive). `role` is an exact case-insensitive match; `text` and
+  `role` together are AND. A text match on StaticText folds up to its semantic
+  control, adding `matchedText` when the control's name differs.
+- `selector`/`ref` scope to one container, and `selector` only matches elements
+  in the top-level document. `visibleOnly` defaults to `true` (pass `false` to
+  include hidden elements); `limit` defaults to 20 and is clamped to 1–100.
+  No match is not an error: `matches:[]`.
+
 ## Extra page actions
 
 These page changes need the `tabId` of a tab opened by this task.

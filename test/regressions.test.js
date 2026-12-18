@@ -2,12 +2,15 @@
 // command reported success while doing something other than what it said.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import {
   CdpConnection,
   CdpError,
   PageSessions,
+  __test as cdpTest,
   decodePng,
   pressKey,
   samplePixel,
@@ -207,6 +210,54 @@ test('the key-up does not carry text, so the character is not inserted twice', a
   assert.equal(up.params.text, undefined)
 })
 
+test('typeText marks uppercase as shifted and sends zero key code for punctuation', async () => {
+  const { socket, connection } = await connected()
+  await typeText(connection, 'S1', 'aA.')
+  const events = socket.sent.filter((m) => m.method === 'Input.dispatchKeyEvent')
+  assert.equal(events.length, 6)
+  const byKeyAndType = (key, type) => events.find((m) => m.params.key === key && m.params.type === type)
+
+  const aDown = byKeyAndType('a', 'keyDown')
+  assert.equal(aDown.params.key, 'a')
+  assert.equal(aDown.params.unmodifiedText, 'a')
+  assert.equal(aDown.params.code, 'KeyA')
+  assert.equal(aDown.params.windowsVirtualKeyCode, 65)
+  assert.equal(aDown.params.modifiers, undefined, 'lowercase does not hold Shift')
+
+  const upperDown = byKeyAndType('A', 'keyDown')
+  assert.equal(upperDown.params.key, 'A')
+  assert.equal(upperDown.params.text, 'A')
+  assert.equal(upperDown.params.unmodifiedText, 'a')
+  assert.equal(upperDown.params.code, 'KeyA')
+  assert.equal(upperDown.params.windowsVirtualKeyCode, 65)
+  assert.equal(upperDown.params.modifiers, 8)
+
+  const upperUp = byKeyAndType('A', 'keyUp')
+  assert.equal(upperUp.params.modifiers, 8, 'the key-up keeps the Shift modifier')
+
+  const dotDown = byKeyAndType('.', 'keyDown')
+  assert.equal(dotDown.params.key, '.')
+  assert.equal(dotDown.params.text, '.')
+  assert.equal(dotDown.params.windowsVirtualKeyCode, 0)
+})
+
+test('punctuation keys do not collide with Windows virtual-key codes', async () => {
+  const { describeKey } = cdpTest
+  assert.deepEqual(describeKey('.'), { code: '', keyCode: 0, key: '.', text: '.' })
+  assert.deepEqual(describeKey('/'), { code: '', keyCode: 0, key: '/', text: '/' })
+
+  for (const spec of ['.', 'Ctrl+.']) {
+    const { socket, connection } = await connected()
+    await pressKey(connection, 'S1', spec)
+    const events = socket.sent.filter((m) => m.method === 'Input.dispatchKeyEvent')
+    assert.ok(events.length > 0)
+    for (const event of events) {
+      assert.equal(event.params.key, '.')
+      assert.equal(event.params.windowsVirtualKeyCode, 0)
+    }
+  }
+})
+
 test('pressing Space reports the space key, so a checkbox toggles', async () => {
   // Regression: `Space` had no `key`, so the page saw an empty key and the
   // browser's default action (toggling a checkbox) never ran.
@@ -280,6 +331,43 @@ test('a ref number is never reissued, so a stale ref cannot point elsewhere', as
   // ref click the wrong thing without any error.
   assert.notEqual(second[0].ref, 'e1')
   assert.equal(second[0].ref, 'e2')
+})
+
+test('REF_LIMIT caps one snapshot rather than the session ref counter', async () => {
+  const socket = new FakeSocket()
+  socket.responder = (message) => (message.method === 'Target.attachToTarget' ? { sessionId: 'S1' } : {})
+  const connection = new CdpConnection('ws://x/devtools/browser/refs', { callTimeoutMs: 1000, socketFactory: () => socket })
+  const pending = connection.open({ timeoutMs: 500 })
+  socket.open()
+  await pending
+  const pages = new PageSessions(connection, { dialogPolicy: 'ignore' })
+  const session = await pages.acquire('T1')
+
+  const issued = []
+  for (let snapshot = 0; snapshot < 9; snapshot += 1) {
+    const batch = Array.from({ length: 100 }, (_, index) => ({
+      role: 'button',
+      name: `n${snapshot}-${index}`,
+      backendDOMNodeId: snapshot * 100 + index + 1,
+    }))
+    const result = session.setRefs(batch)
+    assert.equal(result.every((node) => typeof node.ref === 'string'), true)
+    issued.push(...result.map((node) => node.ref))
+  }
+  assert.equal(issued.length, 900, 'more than REF_LIMIT refs across the session lifecycle')
+  assert.equal(new Set(issued).size, 900, 'no ref number is ever reused')
+
+  const huge = Array.from({ length: 801 }, (_, index) => ({
+    role: 'button',
+    name: `large-${index}`,
+    backendDOMNodeId: 10_000 + index,
+  }))
+  const capped = session.setRefs(huge)
+  assert.equal(capped.length, 801)
+  assert.equal(capped.slice(0, 800).every((node) => typeof node.ref === 'string'), true)
+  assert.equal(capped[800].ref, null, 'the single snapshot is truncated at REF_LIMIT')
+  const allIssued = new Set([...issued, ...capped.slice(0, 800).map((node) => node.ref)])
+  assert.equal(allIssued.size, 1700, 'refs remain unique across the session')
 })
 
 // --- concurrent acquires share one attach ---------------------------------
@@ -415,6 +503,82 @@ test('upload is disabled when no root is configured', async () => {
   const { resolveUploadPath } = __test
   const session = { config: { uploadRoots: [] } }
   assert.throws(() => resolveUploadPath(session, outsideFile), /upload is disabled/)
+})
+
+test('upload rejects symlinks that point outside the configured root', async () => {
+  const { __test } = await import('../lib/index.js')
+  const { resolveUploadPath } = __test
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-cdp-upload-'))
+  try {
+    const root = join(dir, 'root')
+    const outside = join(dir, 'outside')
+    await mkdir(root)
+    await mkdir(outside)
+    const secret = join(outside, 'secret.txt')
+    await writeFile(secret, 'secret')
+    const inside = join(root, 'ok.txt')
+    await writeFile(inside, 'ok')
+    await symlink(secret, join(root, 'leak-file'))
+    await symlink(outside, join(root, 'leak-dir'))
+
+    const session = { config: { uploadRoots: [root] } }
+    // A real file inside the root resolves to its physical path.
+    assert.equal(resolveUploadPath(session, inside), await realpath(inside))
+    // A file symlink inside the root pointing outside is refused.
+    assert.throws(
+      () => resolveUploadPath(session, join(root, 'leak-file')),
+      /outside every allowed upload root/,
+    )
+    // A directory symlink pointing outside is refused, with or without an
+    // existing target file below it.
+    assert.throws(
+      () => resolveUploadPath(session, join(root, 'leak-dir', 'secret.txt')),
+      /outside every allowed upload root/,
+    )
+    assert.throws(
+      () => resolveUploadPath(session, join(root, 'leak-dir', 'missing.txt')),
+      /outside every allowed upload root/,
+    )
+
+    // The root itself may be a symlink (as /tmp is on macOS): paths through it
+    // resolve to the same physical tree and stay allowed.
+    const linkedRoot = join(dir, 'root-link')
+    await symlink(root, linkedRoot)
+    const linkedSession = { config: { uploadRoots: [linkedRoot] } }
+    assert.equal(resolveUploadPath(linkedSession, join(linkedRoot, 'ok.txt')), await realpath(inside))
+
+    // A symlink loop must fail closed rather than falling back to the lexical path.
+    const loopA = join(root, 'loop-a')
+    const loopB = join(root, 'loop-b')
+    await symlink(loopB, loopA)
+    await symlink(loopA, loopB)
+    assert.throws(
+      () => resolveUploadPath(session, loopA),
+      /cannot resolve path/,
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('resolveShotDir rejects a symlinked subdirectory escaping the shot dir', async () => {
+  const { __test } = await import('../lib/index.js')
+  const { resolveShotDir } = __test
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-cdp-shot-'))
+  try {
+    const base = join(dir, 'shots')
+    const outside = join(dir, 'outside')
+    await mkdir(base)
+    await mkdir(outside)
+    await symlink(outside, join(base, 'escape'))
+
+    const s = { shotDir: base }
+    assert.equal(resolveShotDir(s, 'ok/sub'), join(base, 'ok', 'sub'))
+    assert.throws(() => resolveShotDir(s, 'escape'), /escapes the screenshot dir/)
+    assert.throws(() => resolveShotDir(s, 'escape/sub'), /escapes the screenshot dir/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 // --- dialogs: a pending one blocks the page until it is answered -----------

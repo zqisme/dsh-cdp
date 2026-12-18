@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { __test } from '../lib/index.js';
+import { __test, apply } from '../lib/index.js';
 
 test('host route trust guard', () => {
   const { isLocalHost, isTrustedRequester, isThisHost, isLocalShell, isSameSiteTrusted, routeRejection } = __test ?? {};
@@ -125,6 +125,19 @@ test('host route trust guard', () => {
   assert.equal(routeRejection(lanShell, admitCtx, admitOf({ rejection: 503 })), 503, '0.3.0 admit: 503 is preserved');
   assert.equal(routeRejection(lanShell, admitCtx, () => { throw new Error('admit crashed') }), 403, '0.3.0 admit throwing fails closed');
   assert.equal(routeRejection(lanShell, admitCtx, () => null), 503, '0.3.0 admit unavailable fails closed');
+  assert.equal(routeRejection(lanShell, admitCtx, () => undefined), 503, '0.3.0 admit returning undefined fails closed');
+  assert.equal(routeRejection(lanShell, admitCtx, () => ({})), 503, '0.3.0 admit returning {} fails closed');
+  assert.equal(routeRejection(lanShell, admitCtx, () => 'ok'), 503, '0.3.0 admit returning a non-object fails closed');
+  assert.equal(routeRejection(lanShell, admitCtx, () => ({ peer: undefined })), 503, '0.3.0 admit peer must have a value');
+  assert.equal(routeRejection(lanShell, admitCtx, () => ({ peer: null })), 503, '0.3.0 admit peer must not be null');
+
+  // An anomalous admit() result must not fall through to a 0.2.x
+  // requestRejection() implementation that would have admitted the request.
+  const bothCtx = {
+    get: (name) => (name === 'connection' ? { requestRejection: () => undefined } : undefined),
+  };
+  assert.equal(routeRejection(lanShell, bothCtx, () => undefined), 503, 'no fallback on undefined admit');
+  assert.equal(routeRejection(lanShell, bothCtx, () => ({})), 503, 'no fallback on empty admit');
 
   // --- loopback bind: returning from --host to the default launcher --------
   const loopSocket = { remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' };
@@ -150,4 +163,73 @@ test('host route trust guard', () => {
     401,
     'remote peer is not a local shell even on a loopback listener',
   );
+});
+
+test('disposing one apply() instance does not clear another instance admit caller', async () => {
+  const makeInstance = () => {
+    const cleanups = [];
+    const routes = [];
+    const connection = { admit: () => ({ peer: { id: 'peer' } }) };
+    const addEffect = (fn) => {
+      const cleanup = fn();
+      if (typeof cleanup === 'function') cleanups.push(cleanup);
+      return cleanup;
+    };
+    const ctx = {
+      effect: addEffect,
+      get: (name) => (name === 'connection' ? connection : undefined),
+      webServer: {
+        register: (route) => {
+          routes.push(route);
+          return () => {};
+        },
+      },
+      inject: (names, callback) => {
+        if (names.includes('connection.authentication')) {
+          callback({ effect: addEffect, get: ctx.get });
+        }
+        if (names.includes('skills')) {
+          callback({ skills: { register: () => () => {} } });
+        }
+      },
+    };
+    apply(ctx, {});
+    return {
+      routes,
+      connection,
+      dispose: async () => {
+        for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+      },
+    };
+  };
+
+  const first = makeInstance();
+  const second = makeInstance();
+  try {
+    await first.dispose();
+
+    const headers = {};
+    let body = '';
+    const res = {
+      statusCode: 0,
+      writeHead(status, h) {
+        this.statusCode = status;
+        Object.assign(headers, h);
+      },
+      end(chunk = '') {
+        body += chunk;
+      },
+    };
+    const req = {
+      method: 'GET',
+      url: '/api/dsh-cdp?cmd=status',
+      headers: { host: '127.0.0.1:3080' },
+      socket: { remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' },
+    };
+    await second.routes[0].handler(req, res);
+    assert.equal(res.statusCode, 200, 'the second instance still admits requests after the first disposes');
+    assert.equal(JSON.parse(body).ok, true);
+  } finally {
+    await second.dispose();
+  }
 });

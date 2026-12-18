@@ -272,6 +272,48 @@ test('an explicit disconnect does not reattach on the socket close event', async
   }
 })
 
+test('a passively dropped connection clears owned tabs', async () => {
+  const sockets = []
+  class StubWebSocket extends FakeWebSocket {
+    constructor() {
+      super(sockets)
+    }
+  }
+
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-cdp-owned-'))
+  const server = createServer((req, res) => {
+    res.statusCode = 404
+    res.end('not found')
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+  await writeFile(join(dir, 'DevToolsActivePort'), `${port}\n/devtools/browser/fake\n`)
+
+  const previousWebSocket = globalThis.WebSocket
+  globalThis.WebSocket = StubWebSocket
+  const s = new BrowserSession({}, { dataDir: dir, ports: [], autoConnect: false })
+
+  try {
+    const connecting = s.connect()
+    await until(() => sockets.length === 1)
+    sockets[0].open()
+    await connecting
+    assert.equal(s.state, 'connected')
+
+    s.ownTab('T1')
+    assert.equal(s.ownsTab('T1'), true)
+    sockets[0].close()
+    assert.equal(s.state, 'disconnected')
+    assert.equal(s.ownsTab('T1'), false, 'a lost connection drops its write grants')
+  } finally {
+    await s.dispose().catch(() => {})
+    globalThis.WebSocket = previousWebSocket
+    server.closeAllConnections?.()
+    await new Promise((resolve) => server.close(resolve))
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('a dropped connection is not re-established until a command asks for it', async () => {
   const sockets = []
   class StubWebSocket extends FakeWebSocket {

@@ -25,14 +25,19 @@ checks free of side effects on existing tabs. An `assert` with a `click` is a
 write. Before opening or raising a tab, note the original tab so you can restore
 focus.
 
+Read only the reference section the task needs:
+
+- For `snapshot` scope/`interactive` or `find` fields: [Find controls](references/commands.md#find-controls).
+- For file upload (`upload`): [File upload](references/commands.md#file-upload).
+- For `goto`, history, `drag`, dropdowns, scrolling, keyboard input, viewport resize, or dark mode/print media (`media`): [Extra page actions](references/commands.md#extra-page-actions).
+- For hidden vs removed elements, CSS, pixel, or click-assisted checks: [Advanced waits and checks](references/commands.md#advanced-waits-and-checks).
+- For network filters/bodies, full-page/`out` screenshots, or dialogs: [Capture and diagnostics](references/commands.md#capture-and-diagnostics).
+- For Vivaldi UI targets or discovery/`open`/capture failures: [Troubleshooting](references/troubleshooting.md).
+
 ## Send and check commands
 
 ```bash
-# /api answers anonymously only on loopback. A non-loopback DSH_WEB_URL (the
-# address advertised to the 远程连接 panel) needs a browser cookie, so use the
-# Host's own loopback listener on the same port. A Host bound to a specific
-# interface instead has no loopback listener: use $DSH_WEB_URL{{routePath}} with
-# the browser's cookie there.
+# Non-loopback DSH_WEB_URL needs a browser cookie, so target loopback on the same port (if Host binds only a LAN interface with no loopback listener, call $DSH_WEB_URL{{routePath}} with the browser cookie).
 port="${DSH_WEB_URL##*:}"; port="${port%%/*}"
 case "$port" in ''|*[!0-9]*) port=3080 ;; esac
 base="http://127.0.0.1:${port}{{routePath}}"
@@ -42,13 +47,11 @@ cdp status  # does not attach to Vivaldi
 ```
 
 Redefine the helper in each shell call. For dynamic values use `jq -n --arg`;
-for literal JSON with complex quoting pass `@-` and a quoted heredoc. Batch
-steps only if a failed step prevents dependent commands. Preserve error bodies
-(no `curl -f`): even HTTP 200 can mean `{ok:false,error,message}`.
-For a known deterministic chain (for example `find` → `click` → `wait` →
-`snapshot`), batch it into one shell call guarded by
-`jq -er 'select(.ok == true) ...'`, aborting on the first failure while keeping
-every write on a tab this task opened.
+for literal JSON with complex quoting pass `@-` and a quoted heredoc. Preserve
+error bodies (no `curl -f`): even HTTP 200 can mean `{ok:false,error,message}`.
+Batch a deterministic chain (such as `find` → `click` → `wait` → `snapshot`)
+into one shell call only when every step is guarded with
+`jq -er 'select(.ok == true) ...'` so the first failure stops dependent steps.
 
 For a new tab, keep the response and guard the ID before any dependent command:
 
@@ -68,16 +71,16 @@ blocker and stop.
 
 ## Read, act, and verify
 
-- **Find a control:** on a large page or with many sidebars, narrow
-  `snapshot {tabId,aria:true,selector:"main",interactive:true}`. When the button
-  or link text or role is known, use `find {tabId,text,role?,selector?}` to get
-  candidates and refs, verify the match, then `click` or `type`. For a full
-  outline use `snapshot {tabId,aria:true,limit:40}`; choose by role and
-  accessible name, then take its inline `[ref=eN]`. Refs come from the latest
-  `snapshot` or `find` and belong to one tab; a new snapshot (including a scoped
-  one), navigation, or reconnect clears them. `truncated:true` means the result
-  is incomplete, so do not conclude a control is absent from it. Use a selector
-  if a control has no ref.
+- **Find a control:** when button/link text or role is known, use
+  `find {tabId,text,role?,selector?}` and disambiguate multiple matches by
+  `role`/`name`/`tag`/`matchedText` (or narrow with `selector`/`exact`) before
+  acting. To inspect structure, use `snapshot {tabId,aria:true,limit:40}` (on
+  large pages, narrow with `selector` and `interactive:true`) and take inline
+  `[ref=eN]`. Refs belong to one tab: `find` keeps the latest `snapshot` refs
+  and uses its own bounded FIFO pool; a new `snapshot` (including scoped),
+  navigation, or reconnect clears all refs. `truncated:true` means results are
+  incomplete — do not conclude a control is absent. Use a selector if a control
+  has no ref.
 - **Click or fill:** `click {tabId,ref}` or use `selector`. For text, use
   `type {tabId,ref,text}` without submitting. `typed` is not proof of insertion:
   read the actual field value with `eval {tabId,expression}` (its `value` is a
@@ -86,16 +89,12 @@ blocker and stop.
   send Enter and Tab; do not embed them if they can submit or leave the field.
   If the page binds single keys as shortcuts (`/`, `?`), pass `insertText:true` to
   insert without key events — keydown-driven widgets then miss it.
-- **Attach files:** `upload {tabId,selector,files}` takes absolute paths inside the
-  host's `uploadRoots` (this machine: the workspace directory and `/tmp`); other
-  paths are refused — report that as a blocker instead of improvising. Mount the
-  page's file input first with `click` if it appears only after its upload button.
 - **Check the result:** use `wait {tabId,text}` or `{tabId,selector}` for an
   observable condition, not a fixed sleep. A timeout is `{ok:false,waitedMs}`
   without `error`; inspect before retrying. If using `assert`, require
   `ok:true` and `failed:0` on checks that cover the requested state. Example
   body: `{"tabId":"<id>","checks":[{"type":"dom","selector":"#result","text":"Saved"}]}`.
-- **Capture evidence:** for Vivaldi's own UI, read [Troubleshooting](references/commands.md#troubleshooting)
+- **Capture evidence:** for Vivaldi's own UI, read [Troubleshooting](references/troubleshooting.md)
   before trying to capture it. On a web page, `activate {tabId}` to raise the tab
   before `shot {tabId}`. Open and verify the returned PNG `path`.
   `console {tabId,level,limit}` returns `entries[]`, optionally filtered by exact
@@ -104,19 +103,11 @@ blocker and stop.
   Both capture only after that tab session attaches, so an empty log does not
   prove nothing happened earlier.
 
-Read only the reference section the task needs:
-
-- For `snapshot` scope/`interactive` or `find` fields: [Find controls](references/commands.md#find-controls).
-- For `goto`, history, dropdowns, scrolling, keyboard input or viewport changes: [Extra page actions](references/commands.md#extra-page-actions).
-- For hidden vs removed elements, CSS or click-assisted checks: [Advanced waits and checks](references/commands.md#advanced-waits-and-checks).
-- For network filters/bodies, full-page screenshots or dialogs: [Capture and diagnostics](references/commands.md#capture-and-diagnostics).
-- On discovery, `open` or capture failures: [Troubleshooting](references/commands.md#troubleshooting).
-
 ## Finish or hand off
 
 Close the tabs this task opened with `close {tabId}` on success or failure;
-confirm each close. If you changed focus, `activate` the original tab.
-After an idle disconnect, `reconnect`, or `stop`, earlier
+confirm each close. If you changed focus, `activate` the original tab. After
+any disconnect (idle or dropped connection), `reconnect`, or `stop`, earlier
 tabs are no longer owned; report any tab you could not close.
 
 At a login wall, CAPTCHA, or 2FA prompt, stop and report what the user needs to

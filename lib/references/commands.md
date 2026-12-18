@@ -62,10 +62,11 @@ that renders after load.
 - **`unreachable`:** use `browsers`; inspect only the entry with `id:"vivaldi"`
   and report its launch hint if needed. Do not launch it yourself. `/json`
   endpoints on port 9222 can return 404 even when this Vivaldi's CDP works.
-- **`Runtime.enable timed out` on `open`:** a missing Vivaldi wake-up patch is
-  possible, not proven. From the workspace root, run `node dsh-cdp-pin/apply.mjs`
-  without `--apply` to check drift. Do not patch or restart the Host to complete
-  a browser task.
+- **`Runtime.enable timed out` on `open`:** this local fork carries the Vivaldi
+  wake-up patch (`open` navigates a throwaway session to `about:blank` first).
+  Confirm the profile links to this checkout with `readlink -f
+  ~/.dsh/profiles/web/node_modules/@dougen/dsh-cdp`. Do not patch or restart the
+  Host to complete a browser task.
 - **Screenshot timeout on a normal page:** activate it and retry once; report
   if no image was obtained. **Other `protocol`/`aborted` errors:** check the
   existing connection and tab state before deciding whether to retry.

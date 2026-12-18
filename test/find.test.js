@@ -17,6 +17,7 @@ class FakeSocket {
     this.sent = []
     this.listeners = new Map()
     this.responder = null
+    this.delay = null
   }
 
   addEventListener(type, fn) {
@@ -39,7 +40,10 @@ class FakeSocket {
     this.sent.push(message)
     if (this.responder !== null) {
       const outcome = this.responder(message)
-      queueMicrotask(() => this.reply(message.id, outcome ?? {}))
+      const wait = typeof this.delay === 'function' ? this.delay(message) : 0
+      const reply = () => this.reply(message.id, outcome ?? {})
+      if (wait > 0) setTimeout(reply, wait)
+      else queueMicrotask(reply)
     }
   }
 
@@ -123,6 +127,7 @@ function findResponder(nodes, probeByBackend = {}) {
       }
     }
     if (message.method === 'Runtime.releaseObject') return {}
+    if (message.method === 'Runtime.releaseObjectGroup') return {}
     return {}
   }
 }
@@ -263,6 +268,13 @@ test('aria snapshot selector scope includes an ignored container and excludes ou
     ),
     'the selector is passed with JSON.stringify',
   )
+  assert.equal(
+    socket.sent.some(
+      (m) => m.method === 'Runtime.evaluate' && (m.params.expression ?? '').includes('querySelectorAll'),
+    ),
+    false,
+    'a scoped snapshot does not count the whole page',
+  )
 })
 
 test('aria snapshot ref scope resolves the container without a DOM selector query', async () => {
@@ -370,6 +382,37 @@ test('aria snapshot interactive filter keeps controls nested under skipped roles
   assert.equal(snap.refs, 3)
 })
 
+test('aria snapshot withBoxes bounds concurrent ref resolution', async () => {
+  const nodes = [
+    axNode({ id: 1, role: 'generic', ignored: true, children: Array.from({ length: 12 }, (_, i) => i + 2) }),
+    ...Array.from({ length: 12 }, (_, i) =>
+      axNode({ id: i + 2, role: 'button', name: `Box ${i}`, backend: 10 + i, parent: 1 }),
+    ),
+  ]
+  let inFlight = 0
+  let maxInFlight = 0
+  const { session } = await makeSession((message) => {
+    if (message.method === 'DOM.resolveNode') {
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      return { object: { objectId: `OBJ-${message.params.backendNodeId}` } }
+    }
+    if (message.method === 'Runtime.callFunctionOn') {
+      return { result: { value: { x: 1, y: 2, w: 3, h: 4 } } }
+    }
+    if (message.method === 'Runtime.releaseObject') {
+      inFlight -= 1
+      return {}
+    }
+    return ariaResponder({ nodes })(message)
+  })
+  const snap = await ariaSnapshot(session, { withBoxes: true })
+  assert.equal(snap.refs, 12)
+  assert.match(snap.tree, /\{x:1 y:2 w:3 h:4\}/)
+  assert.ok(maxInFlight > 1, 'box measurement runs concurrently')
+  assert.ok(maxInFlight <= 8, `box measurement is capped at 8 in flight (saw ${maxInFlight})`)
+})
+
 test('snapshot interactive without aria fails at the command layer', async () => {
   const { session } = await makeSession()
   await assert.rejects(
@@ -418,11 +461,18 @@ test('DOM snapshot supports selector scope and rejects a missing container', asy
   const { session, connection } = await makeSession((message) => {
     if (message.method === 'Runtime.evaluate') {
       expressions.push(message.params.expression)
-      if (message.params.expression.includes('document.title')) {
-        return { result: { value: { title: 'Page', url: 'https://page.test/', nodes: 42 } } }
-      }
       if (message.params.expression.includes('document.querySelector("#main")')) {
-        return { result: { value: { tree: 'div#main\n  button#go', truncated: false, nodes: 2 } } }
+        return {
+          result: {
+            value: {
+              title: 'Page',
+              url: 'https://page.test/',
+              tree: 'div#main\n  button#go',
+              truncated: false,
+              nodes: 2,
+            },
+          },
+        }
       }
       return { result: { value: null } }
     }
@@ -434,7 +484,10 @@ test('DOM snapshot supports selector scope and rejects a missing container', asy
   assert.equal(result.nodes, 2)
   assert.equal(result.truncated, false)
   assert.equal(result.tree, 'div#main\n  button#go')
-  assert.ok(expressions.some((e) => e.includes('document.querySelector("#main")')))
+  assert.equal(result.title, 'Page')
+  assert.equal(result.url, 'https://page.test/')
+  assert.equal(expressions.length, 1, 'scoped DOM snapshot uses one evaluate')
+  assert.ok(expressions[0].includes('document.querySelector("#main")'))
 
   await assert.rejects(
     runCommand(cmd, 'snapshot', { tabId: 'T1', selector: '#nope' }),
@@ -444,14 +497,26 @@ test('DOM snapshot supports selector scope and rejects a missing container', asy
 
 test('DOM snapshot supports ref scope through callFunctionOn', async () => {
   const calls = []
+  const evaluates = []
   const { session, connection } = await makeSession((message) => {
     if (message.method === 'DOM.resolveNode') return { object: { objectId: 'OBJ-REF' } }
     if (message.method === 'Runtime.callFunctionOn') {
       calls.push(message.params)
-      return { result: { value: { tree: 'section#panel\\n  a.link', truncated: true, nodes: 2 } } }
+      return {
+        result: {
+          value: {
+            title: 'Page',
+            url: 'https://page.test/',
+            tree: 'section#panel\\n  a.link',
+            truncated: true,
+            nodes: 2,
+          },
+        },
+      }
     }
     if (message.method === 'Runtime.evaluate') {
-      return { result: { value: { title: 'Page', url: 'https://page.test/', nodes: 42 } } }
+      evaluates.push(message.params)
+      return { result: { value: {} } }
     }
     return {}
   })
@@ -460,8 +525,40 @@ test('DOM snapshot supports ref scope through callFunctionOn', async () => {
   assert.equal(result.mode, 'dom')
   assert.equal(result.nodes, 2)
   assert.equal(result.truncated, true)
+  assert.equal(result.title, 'Page')
+  assert.equal(result.url, 'https://page.test/')
   assert.equal(calls.length, 1)
   assert.equal(calls[0].objectId, 'OBJ-REF')
+  assert.equal(evaluates.length, 0, 'ref-scoped DOM snapshot does not issue an info evaluate')
+})
+
+test('DOM snapshot without scope returns metadata from the outline evaluate', async () => {
+  const expressions = []
+  const { session, connection } = await makeSession((message) => {
+    if (message.method === 'Runtime.evaluate') {
+      expressions.push(message.params.expression)
+      return {
+        result: {
+          value: {
+            title: 'Page',
+            url: 'https://page.test/',
+            tree: 'body\n  div',
+            truncated: false,
+            nodes: 7,
+          },
+        },
+      }
+    }
+    return {}
+  })
+  const result = await runCommand(commandSession(connection, session), 'snapshot', { tabId: 'T1' })
+  assert.equal(expressions.length, 1, 'whole-page DOM snapshot uses one evaluate')
+  assert.ok(expressions[0].includes('document.body'))
+  assert.ok(expressions[0].includes("document.querySelectorAll('*').length"))
+  assert.equal(result.title, 'Page')
+  assert.equal(result.url, 'https://page.test/')
+  assert.equal(result.nodes, 7)
+  assert.equal(result.tree, 'body\n  div')
 })
 
 // --- findElements and cmd=find ---------------------------------------------
@@ -643,7 +740,7 @@ test('find returns an empty result for no match, and errors for missing scope or
   assert.deepEqual(none, { total: 0, returned: 0, truncated: false, matches: [] })
 })
 
-test('find reports boxes, disabled state, and releases every resolved object', async () => {
+test('find reports boxes, disabled state, and releases one object group per find', async () => {
   const nodes = [
     axNode({ id: 1, role: 'generic', ignored: true, children: [2, 3] }),
     axNode({
@@ -657,10 +754,10 @@ test('find reports boxes, disabled state, and releases every resolved object', a
     axNode({ id: 3, role: 'button', name: 'Cancel', backend: 11, parent: 1 }),
   ]
   const resolved = []
-  const released = []
-  const { session } = await makeSession((message) => {
-    if (message.method === 'DOM.resolveNode') resolved.push(message.params.backendNodeId)
-    if (message.method === 'Runtime.releaseObject') released.push(message.params.objectId)
+  const releasedGroups = []
+  const { session, socket } = await makeSession((message) => {
+    if (message.method === 'DOM.resolveNode') resolved.push(message.params)
+    if (message.method === 'Runtime.releaseObjectGroup') releasedGroups.push(message.params.objectGroup)
     if (message.method === 'Runtime.callFunctionOn') {
       const id = Number(String(message.params.objectId).replace('OBJ-', ''))
       return {
@@ -684,12 +781,96 @@ test('find reports boxes, disabled state, and releases every resolved object', a
   assert.equal(second.matches[0].disabled, true)
   assert.equal(second.matches[1].disabled, true, 'DOM aria-disabled/disabled fallback is used')
   assert.deepEqual(second.matches[1].box, { x: 11, y: 21, w: 101, h: 31 })
+  assert.equal(resolved.length, 3, 'one resolve per probed candidate')
+  const groups = new Set(resolved.map((params) => params.objectGroup))
+  assert.equal(groups.size, 2, 'each find uses its own object group')
+  assert.ok([...groups].every((group) => typeof group === 'string' && /^dsh-cdp-find-\d+$/.test(group)))
   assert.deepEqual(
-    new Set(released.map((id) => id.replace('OBJ-', ''))),
-    new Set(resolved.map(String)),
-    'every resolved node is released',
+    releasedGroups.slice().sort(),
+    [...groups].sort(),
+    'each group is released once after probing',
   )
-  assert.equal(released.length, resolved.length)
+  assert.equal(
+    socket.sent.some((m) => m.method === 'Runtime.releaseObject'),
+    false,
+    'individual probe objects are not released one by one',
+  )
+})
+
+test('find releases its probe object group even when a probe throws', async () => {
+  const nodes = [
+    axNode({ id: 1, role: 'generic', ignored: true, children: [2, 3] }),
+    axNode({ id: 2, role: 'button', name: 'Alive', backend: 10, parent: 1 }),
+    axNode({ id: 3, role: 'button', name: 'Broken', backend: 11, parent: 1 }),
+  ]
+  const resolvedGroups = []
+  const releasedGroups = []
+  const { session } = await makeSession((message) => {
+    if (message.method === 'Accessibility.getFullAXTree') return { nodes }
+    if (message.method === 'DOM.resolveNode') {
+      resolvedGroups.push(message.params.objectGroup)
+      if (message.params.backendNodeId === 11) throw new Error('simulated resolve failure')
+      return { object: { objectId: `OBJ-${message.params.backendNodeId}` } }
+    }
+    if (message.method === 'Runtime.callFunctionOn') {
+      return { result: { value: { tag: 'button', visible: true, disabled: false } } }
+    }
+    if (message.method === 'Runtime.releaseObjectGroup') {
+      releasedGroups.push(message.params.objectGroup)
+      return {}
+    }
+    return {}
+  })
+  const result = await findElements(session, { role: 'button' })
+  assert.equal(result.returned, 1)
+  assert.equal(result.matches[0].name, 'Alive')
+  assert.equal(releasedGroups.length, 1)
+  assert.ok(resolvedGroups.length >= 1)
+  assert.ok(resolvedGroups.every((group) => group === releasedGroups[0]))
+})
+
+test('find probes in concurrent batches and keeps original candidate order', async () => {
+  const nodes = [
+    axNode({ id: 1, role: 'generic', ignored: true, children: [2, 3, 4] }),
+    axNode({ id: 2, role: 'button', name: 'First', backend: 10, parent: 1 }),
+    axNode({ id: 3, role: 'button', name: 'Second', backend: 11, parent: 1 }),
+    axNode({ id: 4, role: 'button', name: 'Third', backend: 12, parent: 1 }),
+  ]
+  const { session, socket } = await makeSession(findResponder(nodes))
+  socket.delay = (message) => {
+    if (message.method === 'Runtime.callFunctionOn') {
+      const id = Number(String(message.params.objectId).replace('OBJ-', ''))
+      return id === 10 ? 30 : id === 11 ? 15 : 0
+    }
+    return 0
+  }
+  const result = await findElements(session, { role: 'button' })
+  assert.deepEqual(result.matches.map((match) => match.name), ['First', 'Second', 'Third'])
+  const probeCalls = socket.sent
+    .filter((m) => m.method === 'DOM.resolveNode' || m.method === 'Runtime.callFunctionOn')
+    .map((m) => m.method)
+  assert.deepEqual(
+    probeCalls.slice(0, 3),
+    ['DOM.resolveNode', 'DOM.resolveNode', 'DOM.resolveNode'],
+    'the first batch resolves all candidates before awaiting any reply',
+  )
+})
+
+test('find stops probing early once a truncated window has cap + 1 matches', async () => {
+  const indexes = Array.from({ length: 60 }, (_, i) => i)
+  const nodes = [
+    axNode({ id: 1, role: 'generic', ignored: true, children: indexes.map((i) => i + 2) }),
+    ...indexes.map((i) => axNode({ id: i + 2, role: 'button', name: `Button ${i}`, backend: 1000 + i, parent: 1 })),
+  ]
+  const { session, socket } = await makeSession(findResponder(nodes))
+  const result = await findElements(session, { role: 'button', limit: 3 })
+  const resolved = socket.sent.filter((m) => m.method === 'DOM.resolveNode')
+  assert.equal(result.returned, 3)
+  assert.equal(result.truncated, true)
+  assert.deepEqual(result.matches.map((match) => match.name), ['Button 0', 'Button 1', 'Button 2'])
+  assert.ok(resolved.length < 40, `stopped before the full probe window (resolved ${resolved.length})`)
+  assert.ok(resolved.length <= 8, 'only the first concurrent batch was probed')
+  assert.equal(socket.sent.filter((m) => m.method === 'Runtime.releaseObjectGroup').length, 1)
 })
 
 test('cmd=find returns the matches and an empty result without error', async () => {

@@ -36,12 +36,19 @@ class FakeSocket {
     this.sent.push(message)
     if (this.responder !== null) {
       const outcome = this.responder(message)
-      queueMicrotask(() => this.reply(message.id, outcome))
+      queueMicrotask(() => {
+        if (outcome && outcome.__error !== undefined) this.replyError(message.id, outcome.__error)
+        else this.reply(message.id, outcome)
+      })
     }
   }
 
   reply(id, result) {
     this.emit('message', { data: JSON.stringify({ id, result }) })
+  }
+
+  replyError(id, error) {
+    this.emit('message', { data: JSON.stringify({ id, error }) })
   }
 
   event(method, params, sessionId) {
@@ -70,6 +77,67 @@ async function attached() {
   const session = await pages.acquire('TARGET-1')
   return { socket, connection, pages, session }
 }
+
+async function connectionFor(responder) {
+  const socket = new FakeSocket()
+  socket.responder = responder
+  const connection = new CdpConnection('ws://x/devtools/browser/init', { callTimeoutMs: 1000, socketFactory: () => socket })
+  const pending = connection.open({ timeoutMs: 500 })
+  socket.open()
+  await pending
+  const pages = new PageSessions(connection, { dialogPolicy: 'ignore' })
+  return { socket, connection, pages }
+}
+
+test('acquire sends all four enables together and rejects when Runtime.enable fails', async () => {
+  const { socket, pages } = await connectionFor((message) => {
+    if (message.method === 'Target.attachToTarget') return { sessionId: 'S-BAD-RUNTIME' }
+    if (message.method === 'Runtime.enable') {
+      return { __error: { code: -32000, message: 'Runtime.enable failed' } }
+    }
+    if (message.method === 'Network.enable') {
+      return { __error: { code: -32000, message: 'Network.enable failed later' } }
+    }
+    return {}
+  })
+  await assert.rejects(pages.acquire('T1'), /Runtime\.enable failed/)
+  const methods = socket.sent.map((m) => m.method)
+  for (const name of ['Runtime.enable', 'Page.enable', 'Log.enable', 'Network.enable']) {
+    assert.ok(methods.includes(name), `${name} was sent before the failure was handled`)
+  }
+  assert.ok(
+    socket.sent.some((m) => m.method === 'Target.detachFromTarget' && m.params.sessionId === 'S-BAD-RUNTIME'),
+    'a failed init detaches the half-initialised session',
+  )
+  assert.equal(pages.peek('T1'), undefined)
+  // Let the queued Network.enable rejection arrive: it must be observed, not unhandled.
+  await new Promise((resolve) => setImmediate(resolve))
+})
+
+test('acquire rejects and detaches when Page.enable fails', async () => {
+  const { socket, pages } = await connectionFor((message) => {
+    if (message.method === 'Target.attachToTarget') return { sessionId: 'S-BAD-PAGE' }
+    if (message.method === 'Page.enable') {
+      return { __error: { code: -32000, message: 'Page.enable failed' } }
+    }
+    return {}
+  })
+  await assert.rejects(pages.acquire('T1'), /Page\.enable failed/)
+  assert.ok(socket.sent.some((m) => m.method === 'Target.detachFromTarget' && m.params.sessionId === 'S-BAD-PAGE'))
+  assert.equal(pages.peek('T1'), undefined)
+})
+
+test('acquire succeeds when Log.enable and Network.enable fail', async () => {
+  const { pages } = await connectionFor((message) => {
+    if (message.method === 'Target.attachToTarget') return { sessionId: 'S-BEST-EFFORT' }
+    if (message.method === 'Log.enable') return { __error: { code: -32000, message: 'Log disabled' } }
+    if (message.method === 'Network.enable') return { __error: { code: -32000, message: 'Network disabled' } }
+    return {}
+  })
+  const session = await pages.acquire('T1')
+  assert.equal(session.sessionId, 'S-BEST-EFFORT')
+  assert.equal(pages.peek('T1'), session)
+})
 
 test('console capture keeps level and text, and filters by level', async () => {
   const { socket, session } = await attached()

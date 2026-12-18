@@ -45,6 +45,10 @@ Redefine the helper in each shell call. For dynamic values use `jq -n --arg`;
 for literal JSON with complex quoting pass `@-` and a quoted heredoc. Batch
 steps only if a failed step prevents dependent commands. Preserve error bodies
 (no `curl -f`): even HTTP 200 can mean `{ok:false,error,message}`.
+For a known deterministic chain (for example `find` → `click` → `wait` →
+`snapshot`), batch it into one shell call guarded by
+`jq -er 'select(.ok == true) ...'`, aborting on the first failure while keeping
+every write on a tab this task opened.
 
 For a new tab, keep the response and guard the ID before any dependent command:
 

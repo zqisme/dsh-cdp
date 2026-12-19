@@ -42,7 +42,8 @@ These page changes need the `tabId` of a tab opened by this task.
 | `click` / `hover` | `ref`, `selector`, or `x` + `y` | Exactly one target; `click` also takes `doubleClick?`, `clickCount?`, `button?`, `modifiers?`. |
 | `drag` | `fromRef`/`fromSelector`/`fromX`+`fromY` and `toRef`/`toSelector`/`toX`+`toY`, `steps?`, `modifiers?` | Exactly one form per endpoint. Fails if scrolling to one endpoint invalidates the other — scroll with `wheel` or use coordinates. |
 | `wheel` | `deltaX`, `deltaY`, `x?`, `y?` | Inspect `scrolled` and `cancelledByPage` before assuming the page moved. |
-| `key` | `key`, `ref?` or `selector?` | For example, `Enter` or `Ctrl+A`. |
+| `key` | `key`, `ref?` or `selector?` | For example, `Enter` or `Ctrl+A`. A `selector` that matches nothing is an error, not a fallback to the current focus. |
+| `type` | `text`, `ref?` or `selector?`, `submit?`, `pressAfter?`, `insertText?`, `delayMs?` | A `selector` that matches nothing is an error, not a fallback to the current focus. |
 | `select` | `selector`, `value` or `values`, `byLabel?` | For label matching, use `value:"Beta", byLabel:true`; `byLabel` alone is not a value. |
 | `resize` | `width` + `height`, `mobile?`, `deviceScaleFactor?`, or `clear:true` | Capture or verify while active; clear with `resize {tabId,clear:true}` even on failure. |
 | `media` | `colorScheme?` (`light`/`dark`), `reducedMotion?` (`no-preference`/`reduce`), `forcedColors?` (`none`/`active`), `contrast?` (`no-preference`/`more`/`less`/`custom`), `media?` (`screen`/`print`) | Per-session emulation; omitting all fields clears the override. |

@@ -22,8 +22,7 @@ and `open` take no `tabId`. A tab's `owned` flag in `tabs` is the plugin
 connection's ownership, not proof this task created it: write only in a tab
 whose ID came from this task's `open`. Keep `eval`, `wait.expression`, and
 checks free of side effects on existing tabs. An `assert` with a `click` is a
-write. Before opening or raising a tab, note the original tab so you can restore
-focus.
+write.
 
 Read only the reference section the task needs:
 
@@ -95,8 +94,8 @@ blocker and stop.
   `ok:true` and `failed:0` on checks that cover the requested state. Example
   body: `{"tabId":"<id>","checks":[{"type":"dom","selector":"#result","text":"Saved"}]}`.
 - **Capture evidence:** for Vivaldi's own UI, read [Troubleshooting](references/troubleshooting.md)
-  before trying to capture it. On a web page, `activate {tabId}` to raise the tab
-  before `shot {tabId}`. Open and verify the returned PNG `path`.
+  before trying to capture it. On a web page, use `shot {tabId}`. Open and verify
+  the returned PNG `path`.
   `console {tabId,level,limit}` returns `entries[]`, optionally filtered by exact
   `level`; `network {tabId,limit}` returns numbered `requests[]`, while
   `network {filter}` takes a URL regex and `network {index}` fetches one request.
@@ -106,8 +105,8 @@ blocker and stop.
 ## Finish or hand off
 
 Close the tabs this task opened with `close {tabId}` on success or failure;
-confirm each close. If you changed focus, `activate` the original tab. After
-any disconnect (idle or dropped connection), `reconnect`, or `stop`, earlier
+confirm each close. After any disconnect (idle or dropped connection),
+`reconnect`, or `stop`, earlier
 tabs are no longer owned; report any tab you could not close.
 
 At a login wall, CAPTCHA, or 2FA prompt, stop and report what the user needs to

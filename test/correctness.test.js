@@ -77,14 +77,16 @@ async function makeSession(responder = () => ({})) {
   return { socket, connection, session }
 }
 
-function commandSession(connection, pageSession) {
+function commandSession(connection, pageSession, { audit = [] } = {}) {
   return {
     maxOutputBytes: 24_000,
     config: { strictTabs: false },
     ownsTab: () => true,
     beginActivity() {},
     endActivity() {},
-    async audit() {},
+    async audit(entry) {
+      audit.push(entry)
+    },
     async require() {
       return connection
     },
@@ -171,4 +173,72 @@ test('type and key reject an invalid selector instead of falling back to focus',
       `${command} sent no input for an invalid selector`,
     )
   }
+})
+
+test('eval leaves a value within budget unchanged (no truncated/rawBytes fields)', async () => {
+  const text = 'x'.repeat(24_000)
+  const { connection, session } = await makeSession((message) => {
+    if (message.method === 'Runtime.evaluate') return { result: { value: text } }
+    return {}
+  })
+  const result = await runCommand(commandSession(connection, session), 'eval', {
+    tabId: 'T1',
+    expression: '1',
+  })
+  assert.equal(result.kind, 'value')
+  assert.equal(result.value, text)
+  assert.equal('truncated' in result, false)
+  assert.equal('rawBytes' in result, false)
+})
+
+test('eval marks a value over budget with truncated and rawBytes', async () => {
+  // Multi-byte characters must be counted as UTF-8 bytes, not UTF-16 units.
+  const text = '汉'.repeat(10_000)
+  const { connection, session } = await makeSession((message) => {
+    if (message.method === 'Runtime.evaluate') return { result: { value: text } }
+    return {}
+  })
+  const result = await runCommand(commandSession(connection, session), 'eval', {
+    tabId: 'T1',
+    expression: '1',
+  })
+  assert.equal(result.kind, 'value')
+  assert.equal(result.truncated, true)
+  assert.equal(result.rawBytes, 30_000)
+  // clipText fits the content to the budget, then appends the marker.
+  assert.ok(Buffer.byteLength(result.value, 'utf8') <= 24_000 + Buffer.byteLength('…[truncated]', 'utf8'))
+  assert.equal(result.value.endsWith('…[truncated]'), true)
+})
+
+test('audit records bytesOut and eval truncation without logging values', async () => {
+  const text = 'y'.repeat(30_000)
+  const audit = []
+  const { connection, session } = await makeSession((message) => {
+    if (message.method === 'Runtime.evaluate') return { result: { value: text } }
+    return {}
+  })
+  const cmd = commandSession(connection, session, { audit })
+  const result = await runCommand(cmd, 'eval', { tabId: 'T1', expression: '1' })
+  assert.equal(audit.length, 1)
+  assert.equal(audit[0].truncated, true)
+  assert.equal(audit[0].rawBytes, 30_000)
+  assert.equal(audit[0].bytesOut, Buffer.byteLength(JSON.stringify({ ok: true, ...result }), 'utf8'))
+  assert.equal(JSON.stringify(audit[0]).includes('yyyy'), false, 'audit carries no value text')
+})
+
+test('audit on a failed command keeps ok:false and omits response fields', async () => {
+  const audit = []
+  const { connection, session } = await makeSession((message) => {
+    if (message.method === 'Runtime.evaluate') {
+      return { __error: { code: -32000, message: 'boom' } }
+    }
+    return {}
+  })
+  const cmd = commandSession(connection, session, { audit })
+  await assert.rejects(runCommand(cmd, 'eval', { tabId: 'T1', expression: '1' }), /boom/)
+  assert.equal(audit.length, 1)
+  assert.equal(audit[0].ok, false)
+  assert.equal('bytesOut' in audit[0], false)
+  assert.equal('truncated' in audit[0], false)
+  assert.equal('rawBytes' in audit[0], false)
 })

@@ -111,5 +111,5 @@ any disconnect (idle or dropped connection), `reconnect`, or `stop`, earlier
 tabs are no longer owned; report any tab you could not close.
 
 At a login wall, CAPTCHA, or 2FA prompt, stop and report what the user needs to
-do. Do not enter credentials or work around the prompt. If leaving a task tab
-for the user, identify it and say why; re-read page state before resuming.
+do. If leaving a task tab for the user, identify it and say why; re-read page
+state before resuming.

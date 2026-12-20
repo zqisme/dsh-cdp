@@ -82,14 +82,15 @@ blocker and stop.
   absent. Use a selector if a control has no ref.
 - **Click or fill:** `click {tabId,ref}` or use `selector`. For text, use
   `type {tabId,ref,text}` without submitting. `typed` is not proof of insertion:
-  read the actual field value with `eval {tabId,expression}` (its `value` is a
-  string). When several page values are needed, return one object of only the
-  needed fields from one `eval`. If empty, click to focus and retry once; if
-  partial, inspect before correcting. Submit only after the value matches.
+  read the actual field value with `eval`. If empty, click to focus and retry
+  once; if partial, inspect before correcting. Submit only after the value matches.
   Newlines and tabs in `text` send Enter and Tab; do not embed them if they can
   submit or leave the field.
   If the page binds single keys as shortcuts (`/`, `?`), pass `insertText:true` to
   insert without key events — keydown-driven widgets then miss it.
+- **Read page values:** `eval {tabId,expression}` returns `value` as a string;
+  when several page values are needed, return one object of only the needed
+  fields from one `eval`.
 - **Check the result:** use `wait {tabId,text}` or `{tabId,selector}` for an
   observable condition, not a fixed sleep. A timeout is `{ok:false,waitedMs}`
   without `error`; inspect before retrying. If using `assert`, require

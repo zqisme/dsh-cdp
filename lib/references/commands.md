@@ -89,7 +89,7 @@ content that renders after load.
   nests the request under `request`; the top-level `url` is the tab URL and the
   body is `request.body`. It may be `null` if the browser no longer has it.
 - `console.level` matches exactly (`log`, `debug`, `info`, `warning`, `error`).
-  Narrow output with `limit` and `level`/`filter` before requesting large lists.
+  Narrow console output with `limit` and `level` before requesting large lists.
 - `dialog {tabId}` reports `pending` and `dialogs`. On a task-owned tab, the
   default dialog policy dismisses and records JS dialogs under `console.dialogs`;
   an existing user tab's dialog is not answered for them. Report what it asks.

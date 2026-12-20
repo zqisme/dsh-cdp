@@ -28,9 +28,9 @@ Read only the reference section the task needs:
 
 - For `snapshot` scope/`interactive` or `find` fields: [Find controls](references/commands.md#find-controls).
 - For file upload (`upload`): [File upload](references/commands.md#file-upload).
-- For `goto`, history, `drag`, dropdowns, scrolling, keyboard input, viewport resize, or dark mode/print media (`media`): [Extra page actions](references/commands.md#extra-page-actions).
-- For hidden vs removed elements, CSS, pixel, or click-assisted checks: [Advanced waits and checks](references/commands.md#advanced-waits-and-checks).
-- For network filters/bodies, full-page/`out` screenshots, or dialogs: [Capture and diagnostics](references/commands.md#capture-and-diagnostics).
+- For `goto`, history, `hover`, click options (coordinates, modifiers, double/right-click), `drag`, dropdowns, scrolling, keyboard input, viewport resize, or dark mode/print media (`media`): [Extra page actions](references/commands.md#extra-page-actions).
+- For hidden vs removed elements, `wait` variants (`textGone`, `gone`, `expression`), or check types (JS, CSS, pixel, click-assisted): [Advanced waits and checks](references/commands.md#advanced-waits-and-checks).
+- For console filters, network filters/bodies, full-page/`out` screenshots, or dialogs: [Capture and diagnostics](references/commands.md#capture-and-diagnostics).
 - For Vivaldi UI targets or discovery/`open`/capture failures: [Troubleshooting](references/troubleshooting.md).
 
 ## Send and check commands

@@ -42,7 +42,7 @@ case "$port" in ''|*[!0-9]*) port=3080 ;; esac
 base="http://127.0.0.1:${port}{{routePath}}"
 cdp() { curl -sS -X POST "${base}?cmd=$1" -H 'content-type: application/json' \
           --data-binary "${2:-{\}}"; }
-cdp status  # does not attach to Vivaldi
+cdp status
 ```
 
 Redefine the helper in each shell call. For dynamic values use `jq -n --arg`;
@@ -75,11 +75,11 @@ blocker and stop.
   `role`/`name`/`tag`/`matchedText` (or narrow with `selector`/`exact`) before
   acting. To inspect structure, use `snapshot {tabId,aria:true,limit:40}` (on
   large pages, narrow with `selector` and `interactive:true`) and take inline
-  `[ref=eN]`. Refs belong to one tab: `find` keeps the latest `snapshot` refs
-  and uses its own bounded FIFO pool; a new `snapshot` (including scoped),
-  navigation, or reconnect clears all refs. `truncated:true` means results are
-  incomplete — do not conclude a control is absent. Use a selector if a control
-  has no ref.
+  `[ref=eN]`. Refs belong to one tab: `find` keeps `snapshot` refs valid and its
+  own refs in a bounded FIFO pool; a successful `snapshot` with `aria:true`
+  (including scoped), navigation, or reconnect invalidates all earlier refs.
+  `truncated:true` means results are incomplete — do not conclude a control is
+  absent. Use a selector if a control has no ref.
 - **Click or fill:** `click {tabId,ref}` or use `selector`. For text, use
   `type {tabId,ref,text}` without submitting. `typed` is not proof of insertion:
   read the actual field value with `eval {tabId,expression}` (its `value` is a

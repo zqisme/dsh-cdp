@@ -13,9 +13,9 @@
   Confirm the profile links to this checkout with `readlink -f
   ~/.dsh/profiles/web/node_modules/@dougen/dsh-cdp`. Do not patch or restart the
   Host to complete a browser task.
-- **Screenshot timeout on a normal page:** activate it and retry once; report
-  if no image was obtained. **Other `protocol`/`aborted` errors:** check the
-  existing connection and tab state before deciding whether to retry.
+- **Screenshot timeout on a normal page:** `activate {tabId}` and retry once;
+  report if no image was obtained. **Other `protocol`/`aborted` errors:** check
+  the existing connection and tab state before deciding whether to retry.
 - **`open` failed:** the plugin normally closes its new tab. If it reports a
   specific tab it failed to close, you may try `close` on that exact task-created
   tab; do not continue the task on it or pick a different tab as fallback.

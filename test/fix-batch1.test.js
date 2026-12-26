@@ -60,6 +60,9 @@ async function attached(responder = () => ({})) {
   const socket = new FakeSocket()
   socket.responder = (message) => {
     if (message.method === 'Target.attachToTarget') return { sessionId: 'S1' }
+    if (message.method === 'Target.getTargets') {
+      return { targetInfos: [{ type: 'page', targetId: 'T1', url: 'https://example.test/' }] }
+    }
     return responder(message)
   }
   const connection = new CdpConnection('ws://x/devtools/browser/fix', {
@@ -151,6 +154,35 @@ test('a console result that fits the envelope budget is returned untouched', asy
   assert.fail('no fitting console payload found')
 })
 
+test('an over-budget console capture reports trimmed, not truncated', async () => {
+  const { socket, connection, session: pageSession } = await attached()
+  for (let i = 0; i < 40; i += 1) {
+    socket.event(
+      'Runtime.consoleAPICalled',
+      { type: 'log', args: [{ type: 'string', value: 'z'.repeat(2_000) }] },
+      pageSession.sessionId,
+    )
+  }
+  const cmd = {
+    maxOutputBytes: MAX_BYTES,
+    config: { strictTabs: false },
+    ownsTab: () => true,
+    beginActivity() {},
+    endActivity() {},
+    async audit() {},
+    async require() {
+      return connection
+    },
+    async page() {
+      return pageSession
+    },
+  }
+  const out = await runCommand(cmd, 'console', { tabId: 'T1' })
+  assert.equal(out.trimmed, true)
+  assert.equal('truncated' in out, false)
+  assert.ok(Buffer.byteLength(JSON.stringify({ ok: true, ...out }), 'utf8') <= MAX_BYTES)
+})
+
 // --- C. numeric options reject booleans/strings instead of coercing -------
 
 test('drag.steps and type.delayMs reject non-numbers instead of coercing', async () => {
@@ -230,7 +262,105 @@ test('drag reads the scroll position once when both endpoints are coordinates', 
 test('drag reuses the last scroll reading for selector endpoints', async () => {
   const { session, reads } = dragSession()
   await runCommand(session, 'drag', { tabId: 'T1', fromSelector: '#a', toSelector: '#b' })
-  assert.ok(reads() <= 3, `expected at most 3 scroll readings, got ${reads()}`)
+  assert.equal(reads(), 3, 'origin, to and from; the final reading is the from one')
+})
+
+test('drag shifts a coordinate endpoint by the scroll a selector resolution caused', async () => {
+  // `to` is a selector that scrolls the page to 50; `from` is a coordinate given
+  // at the starting scroll (0). The press must land at y=50, not y=100.
+  const scrolls = [0, 50, 50, 50, 50]
+  let index = 0
+  const pressed = []
+  const connection = {
+    async send(method, params) {
+      if (method === 'Target.getTargets') {
+        return { targetInfos: [{ type: 'page', targetId: 'T1', url: 'https://example.test/' }] }
+      }
+      if (method === 'Runtime.evaluate' && String(params.expression).includes('scrollLeft')) {
+        const y = scrolls[Math.min(index, scrolls.length - 1)]
+        index += 1
+        return { result: { value: { x: 0, y, w: 800, h: 600, nx: 0, ny: 0 } } }
+      }
+      if (method === 'Input.dispatchMouseEvent' && params.type === 'mousePressed') pressed.push(params)
+      return {}
+    },
+  }
+  const pageSession = {
+    sessionId: 'S1',
+    connection,
+    async pointFor() {
+      return { x: 10, y: 10, inViewport: true }
+    },
+    async send() {
+      return {}
+    },
+  }
+  const session = {
+    maxOutputBytes: MAX_BYTES,
+    config: { strictTabs: false },
+    ownsTab: () => true,
+    beginActivity() {},
+    endActivity() {},
+    async audit() {},
+    async require() {
+      return connection
+    },
+    async page() {
+      return pageSession
+    },
+  }
+  await runCommand(session, 'drag', { tabId: 'T1', fromX: 100, fromY: 100, toSelector: '#b' })
+  assert.equal(pressed.length, 1)
+  assert.equal(Math.round(pressed[0].y), 50, 'a coordinate endpoint follows the final scroll position')
+})
+
+test('drag reports when two selector endpoints cannot share one scroll position', async () => {
+  // `to` always resolves at scroll 0, `from` always scrolls to 100: no single
+  // scroll position keeps both valid, so the command must refuse rather than
+  // drag from a stale point.
+  const scrolls = [0, 0, 100, 0, 100, 0, 100]
+  let index = 0
+  const connection = {
+    async send(method, params) {
+      if (method === 'Target.getTargets') {
+        return { targetInfos: [{ type: 'page', targetId: 'T1', url: 'https://example.test/' }] }
+      }
+      if (method === 'Runtime.evaluate' && String(params.expression).includes('scrollLeft')) {
+        const y = scrolls[Math.min(index, scrolls.length - 1)]
+        index += 1
+        return { result: { value: { x: 0, y, w: 800, h: 600, nx: 0, ny: 0 } } }
+      }
+      return {}
+    },
+  }
+  const pageSession = {
+    sessionId: 'S1',
+    connection,
+    async pointFor() {
+      return { x: 10, y: 10, inViewport: true }
+    },
+    async send() {
+      return {}
+    },
+  }
+  const session = {
+    maxOutputBytes: MAX_BYTES,
+    config: { strictTabs: false },
+    ownsTab: () => true,
+    beginActivity() {},
+    endActivity() {},
+    async audit() {},
+    async require() {
+      return connection
+    },
+    async page() {
+      return pageSession
+    },
+  }
+  await assert.rejects(
+    runCommand(session, 'drag', { tabId: 'T1', fromSelector: '#a', toSelector: '#b' }),
+    /cannot resolve both endpoints/,
+  )
 })
 
 // --- E. the client only adopts a same-origin route path -------------------

@@ -222,7 +222,7 @@ test('typeText marks uppercase as shifted and sends zero key code for punctuatio
   assert.equal(aDown.params.unmodifiedText, 'a')
   assert.equal(aDown.params.code, 'KeyA')
   assert.equal(aDown.params.windowsVirtualKeyCode, 65)
-  assert.equal(aDown.params.modifiers, undefined, 'lowercase does not hold Shift')
+  assert.equal(aDown.params.modifiers, 0, 'lowercase does not hold Shift')
 
   const upperDown = byKeyAndType('A', 'keyDown')
   assert.equal(upperDown.params.key, 'A')

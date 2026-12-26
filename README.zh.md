@@ -6,11 +6,11 @@
 
 支持 Chrome、Edge、Brave、Vivaldi、Opera、Chromium、Arc、Thorium。
 
-**兼容 DSH 0.1.0 及以上版本**——`0.1.x` 与 `0.2.x` 全系列，含预发布版。
+**兼容 DSH 0.1.0 及以上版本**，含 `0.3.x`：宿主信任层可用 `admit()` 时用 `admit()`，否则回退到旧版 `requestRejection()`。
 
 ## 一、它做什么
 
-DSH 可以读取并操作你浏览器里真实打开的页面：导航、执行 JS、读取 DOM 或无障碍树、点击、悬停、拖拽、输入、按键、截图、模拟视口与深色模式、读取控制台与网络日志，以及做 DOM / 像素断言。所以「看看这个页面上有什么」「登录后把数据抓下来」「这个页面渲染对不对」这类事情，用的是你真实的登录态，不需要另开一个干净的浏览器。
+DSH 可以读取并操作你浏览器里真实打开的页面：导航、执行 JS、读取 DOM 或无障碍树、按文本或角色查找控件、点击、悬停、拖拽、输入、按键、截图、模拟视口与深色模式、读取控制台与网络日志，以及做 DOM / 像素断言。所以「看看这个页面上有什么」「登录后把数据抓下来」「这个页面渲染对不对」这类事情，用的是你真实的登录态，不需要另开一个干净的浏览器。
 
 它针对用 CDP 操作浏览器的三个常见麻烦：
 
@@ -102,7 +102,7 @@ DSH 宿主进程
   name: '@dougen/dsh-cdp'
   config:
     uploadRoots:
-      - C:\Users\me\Pictures
+      - C:\Users\example\Pictures
     idleDisconnectMs: 1800000
     autoConnect: false
 ```
@@ -117,7 +117,7 @@ DSH 宿主进程
 | `heartbeatMs` | number | `20000` | 心跳/保活周期。 |
 | `activityHoldMs` | number | `5000` | 命令结束后活动指示保持时长；`0` 关闭指示。 |
 | `idleDisconnectMs` | number | `1800000`（30 分钟） | 空闲多久自动断开；`0` 关闭定时器。 |
-| `routePath` | string | `/api/dsh-cdp` | 本机回环 HTTP 命令路由路径。 |
+| `routePath` | string | `/api/dsh-cdp` | 本机回环 HTTP 命令路由路径；面板会自动发现改过的路径。 |
 | `maxOutputBytes` | number | `24000` | 每条命令序列化响应的最大字节数。 |
 | `shotDir` | string \| undefined | 系统临时目录下 `dsh-cdp-shots` | 截图输出目录的根。 |
 | `strictTabs` | boolean | `true` | 写命令必须作用于当前会话打开的标签；设为 `false` 恢复首个页面回退。 |

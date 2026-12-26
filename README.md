@@ -6,11 +6,11 @@ Drive the Chromium browser you are **already using** from DSH — your logins, c
 
 Works with Chrome, Edge, Brave, Vivaldi, Opera, Chromium, Arc, and Thorium.
 
-**Compatible with DSH 0.1.0 and later** — every `0.1.x` and `0.2.x` release, prereleases included.
+**Compatible with DSH 0.1.0 and later**, including `0.3.x`: the host trust layer's `admit()` form is used where available, with the older `requestRejection()` form as a fallback.
 
 ## 1. What it does
 
-DSH can read and operate the pages genuinely open in your browser: navigate, evaluate JS, read the DOM or the accessibility tree, click, hover, drag, type, press keys, screenshot, emulate a viewport or dark mode, read the console and network log, and run DOM / pixel assertions. So "what is on this page", "log in and pull the data down", "is this page rendering correctly" all run against your real session — no second, clean browser.
+DSH can read and operate the pages genuinely open in your browser: navigate, evaluate JS, read the DOM or the accessibility tree, find controls by text or role, click, hover, drag, type, press keys, screenshot, emulate a viewport or dark mode, read the console and network log, and run DOM / pixel assertions. So "what is on this page", "log in and pull the data down", "is this page rendering correctly" all run against your real session — no second, clean browser.
 
 It targets the three usual pains of driving a browser over CDP:
 
@@ -102,7 +102,7 @@ Set plugin options in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (default `
   name: '@dougen/dsh-cdp'
   config:
     uploadRoots:
-      - C:\Users\me\Pictures
+      - C:\Users\example\Pictures
     idleDisconnectMs: 1800000
     autoConnect: false
 ```
@@ -117,7 +117,7 @@ Set plugin options in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (default `
 | `heartbeatMs` | number | `20000` | Heartbeat/keep-alive period. |
 | `activityHoldMs` | number | `5000` | How long the activity indicator stays lit after a command; `0` disables it. |
 | `idleDisconnectMs` | number | `1800000` (30 min) | Disconnect after this much inactivity; `0` disables the timer. |
-| `routePath` | string | `/api/dsh-cdp` | Loopback HTTP command route path. |
+| `routePath` | string | `/api/dsh-cdp` | Loopback HTTP command route path. The panel discovers a remapped path on its own. |
 | `maxOutputBytes` | number | `24000` | Maximum serialized response bytes per command. |
 | `shotDir` | string \| undefined | OS temp `dsh-cdp-shots` | Directory screenshots are written under. |
 | `strictTabs` | boolean | `true` | Mutating commands must target a tab opened by this session; `false` restores the first-page fallback. |

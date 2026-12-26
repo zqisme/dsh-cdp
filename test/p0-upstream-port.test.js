@@ -14,7 +14,7 @@ import {
   selectOption,
   waitFor,
 } from '../lib/cdp.js'
-import { BrowserSession, apply, __test as indexTest } from '../lib/index.js'
+import { BrowserSession, apply, runCommand, __test as indexTest } from '../lib/index.js'
 import { discover } from '../lib/discover.js'
 
 class FakeSocket {
@@ -173,6 +173,22 @@ test('waitForOpen refuses a socket that closed before the next approval poll', a
   assert.equal(notified, 1)
 })
 
+test('waitForOpen refuses a socket that closes while the wait is pending', async () => {
+  const socket = new FakeSocket()
+  const connection = new CdpConnection('ws://x/devtools/browser/pending', { socketFactory: () => socket })
+  await assert.rejects(
+    connection.open({ timeoutMs: 5 }),
+    (error) => error instanceof CdpError && error.kind === FailureKind.AwaitingApproval,
+  )
+  const waiting = connection.waitForOpen({ timeoutMs: 500 })
+  socket.open()
+  socket.close()
+  await assert.rejects(
+    waiting,
+    (error) => error instanceof CdpError && error.kind === FailureKind.Unreachable,
+  )
+})
+
 // --- wait gone requires the document to leave loading, pollMs is clamped -----
 
 test('wait selector gone requires the document to leave loading and clamps pollMs', async () => {
@@ -196,6 +212,39 @@ test('settleMs is finite and bounded', () => {
   assert.throws(() => indexTest.resolveSettleMs(Infinity), /settleMs/)
   assert.throws(() => indexTest.resolveSettleMs(-1), /settleMs/)
   assert.throws(() => indexTest.resolveSettleMs(20_000), /settleMs/)
+})
+
+test('drag steps, type delayMs and assert waits are bounded', async () => {
+  const cmd = {
+    maxOutputBytes: 24_000,
+    config: { strictTabs: false },
+    ownsTab: () => true,
+    beginActivity() {},
+    endActivity() {},
+    async audit() {},
+  }
+  await assert.rejects(
+    runCommand(cmd, 'drag', { fromX: 0, fromY: 0, toX: 10, toY: 10, steps: 201 }),
+    /drag steps must be an integer from 1 to 200/,
+  )
+  await assert.rejects(
+    runCommand(cmd, 'drag', { fromX: 0, fromY: 0, toX: 10, toY: 10, steps: 1.5 }),
+    /drag steps must be an integer/,
+  )
+  await assert.rejects(
+    runCommand(cmd, 'type', { text: 'x', delayMs: 5001 }),
+    /type delayMs must be a finite number from 0 to 5000/,
+  )
+  await assert.rejects(
+    runCommand(cmd, 'assert', { checks: [{ type: 'js', expression: 'true', waitMs: 5001 }] }),
+    /assert waitMs must be a finite number from 0 to 5000/,
+  )
+  await assert.rejects(
+    runCommand(cmd, 'assert', {
+      checks: Array.from({ length: 7 }, () => ({ type: 'js', expression: 'true', waitMs: 5000 })),
+    }),
+    /assert total wait across checks must be at most 30000ms/,
+  )
 })
 
 // --- a pinned dataDir does not fall back to probing extra HTTP ports --------
@@ -303,7 +352,7 @@ test('HTTP route enforces method and content type', async () => {
     logger: { warn() {} },
   }
   apply(ctx, { autoConnect: false })
-  const invoke = async (path, req) => {
+  const invoke = async (path, req, body = '') => {
     const res = {
       status: null,
       body: null,
@@ -314,7 +363,13 @@ test('HTTP route enforces method and content type', async () => {
         this.body = body
       },
     }
-    await routes.get(path).handler(req, res)
+    const request = {
+      ...req,
+      async *[Symbol.asyncIterator]() {
+        if (body !== '') yield Buffer.from(body)
+      },
+    }
+    await routes.get(path).handler(request, res)
     return { status: res.status, body: JSON.parse(res.body) }
   }
   try {
@@ -338,6 +393,34 @@ test('HTTP route enforces method and content type', async () => {
       headers: { host: '127.0.0.1:3080', 'content-type': 'text/plain' },
     })
     assert.equal(plain.status, 415)
+
+    const put = await invoke('/api/dsh-cdp', {
+      method: 'PUT',
+      url: '/api/dsh-cdp?cmd=status',
+      headers: { host: '127.0.0.1:3080' },
+    })
+    assert.equal(put.status, 405)
+
+    const getTabs = await invoke('/api/dsh-cdp', {
+      method: 'GET',
+      url: '/api/dsh-cdp?cmd=tabs',
+      headers: { host: '127.0.0.1:3080', 'sec-fetch-site': 'same-origin' },
+    })
+    assert.equal(getTabs.status, 405)
+
+    const getBrowsers = await invoke('/api/dsh-cdp', {
+      method: 'GET',
+      url: '/api/dsh-cdp?cmd=browsers',
+      headers: { host: '127.0.0.1:3080', 'sec-fetch-site': 'same-origin' },
+    })
+    assert.equal(getBrowsers.status, 200)
+
+    const jsonCharset = await invoke('/api/dsh-cdp', {
+      method: 'POST',
+      url: '/api/dsh-cdp?cmd=status',
+      headers: { host: '127.0.0.1:3080', 'content-type': 'application/json; charset=utf-8' },
+    }, '{}')
+    assert.equal(jsonCharset.status, 200)
   } finally {
     for (const dispose of disposers) await dispose()
   }

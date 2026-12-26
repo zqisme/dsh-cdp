@@ -241,20 +241,45 @@ test('typeText marks uppercase as shifted and sends zero key code for punctuatio
   assert.equal(dotDown.params.windowsVirtualKeyCode, 0)
 })
 
-test('punctuation keys do not collide with Windows virtual-key codes', async () => {
-  const { describeKey } = cdpTest
-  assert.deepEqual(describeKey('.'), { code: '', keyCode: 0, key: '.', text: '.' })
-  assert.deepEqual(describeKey('/'), { code: '', keyCode: 0, key: '/', text: '/' })
+test('typeText sends zero virtual-key code for punctuation so the renderer inserts it', async () => {
+  // Regression: punctuation ASCII codes collide with Windows virtual-key codes
+  // (46 = Delete, 35 = End, 38 = Up), so typing `a.b` produced `ab`.
+  const { socket, connection } = await connected()
+  const punctuation = ".!#$%&('"
+  await typeText(connection, 'S1', punctuation)
+  const events = socket.sent.filter((m) => m.method === 'Input.dispatchKeyEvent')
+  assert.equal(events.length, punctuation.length * 2)
+  for (const [index, char] of [...punctuation].entries()) {
+    const down = events[index * 2]
+    const up = events[index * 2 + 1]
+    assert.equal(down.params.type, 'keyDown')
+    assert.equal(down.params.key, char)
+    assert.equal(down.params.text, char)
+    assert.equal(down.params.windowsVirtualKeyCode, 0)
+    assert.equal(down.params.nativeVirtualKeyCode, 0)
+    assert.equal(up.params.type, 'keyUp')
+    assert.equal(up.params.key, char)
+    assert.equal(up.params.windowsVirtualKeyCode, 0)
+  }
+})
 
-  for (const spec of ['.', 'Ctrl+.']) {
-    const { socket, connection } = await connected()
-    await pressKey(connection, 'S1', spec)
-    const events = socket.sent.filter((m) => m.method === 'Input.dispatchKeyEvent')
-    assert.ok(events.length > 0)
-    for (const event of events) {
-      assert.equal(event.params.key, '.')
-      assert.equal(event.params.windowsVirtualKeyCode, 0)
-    }
+test('punctuation keys do not report control-key virtual codes', async () => {
+  const { describeKey } = cdpTest
+  for (const char of ['.', '/', '-', ',', ';', '=', "'", '[', ']', '\\', '`', '!', '#', '$', '%', '&', '(']) {
+    assert.deepEqual(describeKey(char), { code: '', keyCode: 0, key: char, text: char })
+  }
+  // Letters and digits keep their real Windows virtual-key codes.
+  assert.equal(describeKey('a').keyCode, 65)
+  assert.equal(describeKey('1').keyCode, 49)
+
+  const { socket, connection } = await connected()
+  await pressKey(connection, 'S1', '.')
+  await pressKey(connection, 'S1', 'Ctrl+.')
+  const events = socket.sent.filter((m) => m.method === 'Input.dispatchKeyEvent')
+  assert.ok(events.length > 0)
+  for (const event of events) {
+    assert.equal(event.params.key, '.')
+    assert.equal(event.params.windowsVirtualKeyCode, 0)
   }
 })
 

@@ -176,7 +176,9 @@ test('type and key reject an invalid selector instead of falling back to focus',
 })
 
 test('eval leaves a value within budget unchanged (no truncated/rawBytes fields)', async () => {
-  const text = 'x'.repeat(24_000)
+  // The route adds its `{ok:true,...}` envelope, so the command budget is
+  // maxOutputBytes minus that overhead; 20 000 bytes stays clear of both caps.
+  const text = 'x'.repeat(20_000)
   const { connection, session } = await makeSession((message) => {
     if (message.method === 'Runtime.evaluate') return { result: { value: text } }
     return {}
@@ -205,9 +207,10 @@ test('eval marks a value over budget with truncated and rawBytes', async () => {
   assert.equal(result.kind, 'value')
   assert.equal(result.truncated, true)
   assert.equal(result.rawBytes, 30_000)
-  // clipText fits the content to the budget, then appends the marker.
-  assert.ok(Buffer.byteLength(result.value, 'utf8') <= 24_000 + Buffer.byteLength('…[truncated]', 'utf8'))
-  assert.equal(result.value.endsWith('…[truncated]'), true)
+  // The command clips to maxOutputBytes, then the global JSON cap trims the
+  // serialized envelope; either marker means the value was cut.
+  assert.ok(Buffer.byteLength(JSON.stringify({ ok: true, ...result }), 'utf8') <= 24_000)
+  assert.equal(/…(\[truncated\])?$/.test(result.value), true)
 })
 
 test('audit records bytesOut and eval truncation without logging values', async () => {
